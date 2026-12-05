@@ -10,7 +10,7 @@ import {
 } from '../../services/recommendationService';
 import { campaignService } from '../../services/campaignService';
 import { showToast } from '../../components/common/Toast';
-import { Sparkles, Search, ArrowUpDown, History, Sliders, Play, PlusCircle } from 'lucide-react';
+import { Sparkles, Search, ArrowUpDown, History, Sliders, Play, PlusCircle, Download } from 'lucide-react';
 
 const Recommendations = () => {
   const [searchParams] = useSearchParams();
@@ -141,6 +141,55 @@ const Recommendations = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleExportCSV = () => {
+    if (!influencers || influencers.length === 0) {
+      showToast('No recommendations available to export.', 'error');
+      return;
+    }
+    const listToExport = filteredInfluencers.length > 0 ? filteredInfluencers : influencers;
+    const csvContent = [
+      [
+        'Rank',
+        'Channel ID',
+        'Channel Name',
+        'Category',
+        'Country',
+        'Tier',
+        'Subscribers',
+        'Total Views',
+        'Engagement Rate (%)',
+        'Recommendation Score'
+      ].join(','),
+      ...listToExport.map((rec, i) => {
+        const name = (rec.channel_name || rec.name || rec.full_name || 'Unknown').replace(/,/g, ' ');
+        const eng =
+          rec.engagement_rate !== undefined && rec.engagement_rate <= 1
+            ? (rec.engagement_rate * 100).toFixed(2)
+            : rec.engagementRate || 0;
+        return [
+          rec.rank || i + 1,
+          rec.channel_id || rec.id || '',
+          `"${name}"`,
+          rec.category || rec.content_niche_category || engineCategory || '',
+          rec.country || 'IN',
+          rec.tier || '',
+          rec.subscriber_count ?? rec.subscribers ?? 0,
+          rec.view_count ?? rec.avgViews ?? 0,
+          `${eng}%`,
+          rec.recommendation_score ?? ''
+        ].join(',');
+      })
+    ].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ai-recommendations-${engineCategory || 'results'}-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    showToast('CSV export downloaded successfully!', 'success');
   };
 
   // Apply search, tier, subscriber filter, and sort (always enforces >= 5000 followers)
@@ -582,6 +631,29 @@ const Recommendations = () => {
                     <option value="Most Views">Most Total Views</option>
                   </select>
                 </div>
+
+                {/* Export CSV Button */}
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  title="Export results to CSV"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: 'white',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Download size={15} />
+                  <span>Export CSV</span>
+                </button>
               </div>
             </div>
           )}

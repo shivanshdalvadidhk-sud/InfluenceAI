@@ -20,23 +20,32 @@ export const AuthProvider = ({ children }) => {
   // Sync session and role with 24-hour persistence
   const processSession = async (currentSession) => {
     const SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const storedUserStr = localStorage.getItem('influenceai_user');
+    const sessionExpiresStr = localStorage.getItem('influenceai_session_expires');
 
     if (!currentSession?.user) {
       // Check if user has an active session persisted in localStorage within the 24-hour window
-      const storedUserStr = localStorage.getItem('influenceai_user');
-      const sessionExpiresStr = localStorage.getItem('influenceai_session_expires');
-      const now = Date.now();
-
       if (storedUserStr && (!sessionExpiresStr || now < Number(sessionExpiresStr))) {
         try {
           const parsedUser = JSON.parse(storedUserStr);
+          if (!parsedUser.userId && parsedUser.id) parsedUser.userId = parsedUser.id;
+          if (!parsedUser.id && parsedUser.userId) parsedUser.id = parsedUser.userId;
+
           const legacyRole = localStorage.getItem('influenceai_role') || parsedUser.role;
-          const userRole = normalizeRole(parsedUser.canonicalRole || legacyRole);
+          const userRole = normalizeRole(parsedUser.canonicalRole || legacyRole) || (legacyRole === 'Influencer' ? 'influencer' : 'brand');
+
+          parsedUser.role = legacyRole;
+          parsedUser.canonicalRole = userRole;
 
           setUser(parsedUser);
           setRole(userRole);
-          setSession({ user: parsedUser, access_token: localStorage.getItem('influenceai_token') || '' });
-          // Ensure session expiration is set to 24 hours from now
+          setSession({
+            user: parsedUser,
+            access_token: localStorage.getItem('influenceai_token') || ''
+          });
+
+          // Ensure session expiration is kept active for 24 hours
           if (!sessionExpiresStr) {
             localStorage.setItem('influenceai_session_expires', String(now + SESSION_DURATION_MS));
           }
@@ -45,22 +54,24 @@ export const AuthProvider = ({ children }) => {
         } catch (_) {}
       }
 
-      setSession(null);
-      setUser(null);
-      setRole(null);
-      localStorage.removeItem('influenceai_user');
-      localStorage.removeItem('influenceai_role');
-      localStorage.removeItem('influenceai_token');
-      localStorage.removeItem('influenceai_session_expires');
+      // Only clear if session has genuinely expired beyond 24 hours
+      if (sessionExpiresStr && now >= Number(sessionExpiresStr)) {
+        setSession(null);
+        setUser(null);
+        setRole(null);
+        localStorage.removeItem('influenceai_user');
+        localStorage.removeItem('influenceai_role');
+        localStorage.removeItem('influenceai_token');
+        localStorage.removeItem('influenceai_session_expires');
+      }
       setLoading(false);
       return;
     }
 
     setSession(currentSession);
     const currentUser = currentSession.user;
-    setUser(currentUser);
-    localStorage.setItem('influenceai_token', currentSession.access_token);
-    localStorage.setItem('influenceai_session_expires', String(Date.now() + SESSION_DURATION_MS));
+    localStorage.setItem('influenceai_token', currentSession.access_token || '');
+    localStorage.setItem('influenceai_session_expires', String(now + SESSION_DURATION_MS));
 
     // Determine role from user_metadata first
     let userRole = normalizeRole(currentUser.user_metadata?.role);
@@ -110,18 +121,49 @@ export const AuthProvider = ({ children }) => {
 
     setRole(userRole);
 
-    // Backwards-compatible localStorage for existing components
+    // Merge with any existing stored data to preserve name, avatar, userId, etc.
     const legacyRole = userRole === 'influencer' ? 'Influencer' : 'Company';
-    localStorage.setItem(
-      'influenceai_user',
-      JSON.stringify({
-        id: currentUser.id,
-        email: currentUser.email,
-        role: legacyRole,
-        canonicalRole: userRole,
-        metadata: currentUser.user_metadata,
-      })
-    );
+    let existingStored = {};
+    if (storedUserStr) {
+      try {
+        existingStored = JSON.parse(storedUserStr);
+      } catch (_) {}
+    }
+
+    const unifiedUser = {
+      ...existingStored,
+      id: currentUser.id,
+      userId: currentUser.id,
+      email: currentUser.email,
+      role: legacyRole,
+      canonicalRole: userRole,
+      name:
+        existingStored.name ||
+        currentUser.user_metadata?.brandName ||
+        currentUser.user_metadata?.fullName ||
+        currentUser.user_metadata?.creatorName ||
+        (userRole === 'brand' ? 'Brand Partner' : 'Creator'),
+      creatorName:
+        existingStored.creatorName ||
+        currentUser.user_metadata?.creatorName ||
+        currentUser.user_metadata?.fullName ||
+        'Creator',
+      brandName:
+        existingStored.brandName ||
+        currentUser.user_metadata?.brandName ||
+        'Brand Partner',
+      avatar: existingStored.avatar || currentUser.user_metadata?.avatar || '',
+      thumbnail_url:
+        existingStored.thumbnail_url ||
+        existingStored.avatar ||
+        currentUser.user_metadata?.thumbnail_url ||
+        currentUser.user_metadata?.avatar ||
+        '',
+      metadata: currentUser.user_metadata,
+    };
+
+    setUser(unifiedUser);
+    localStorage.setItem('influenceai_user', JSON.stringify(unifiedUser));
     localStorage.setItem('influenceai_role', legacyRole);
     setLoading(false);
   };
@@ -136,6 +178,15 @@ export const AuthProvider = ({ children }) => {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+      // If event is SIGNED_OUT, only clear if explicitly signed out (localStorage cleared)
+      if (event === 'SIGNED_OUT') {
+        const storedExpires = localStorage.getItem('influenceai_session_expires');
+        const storedUser = localStorage.getItem('influenceai_user');
+        if (storedUser && storedExpires && Date.now() < Number(storedExpires)) {
+          // Token expired or network glitch, but local 24h session is still valid
+          return;
+        }
+      }
       await processSession(currentSession);
     });
 

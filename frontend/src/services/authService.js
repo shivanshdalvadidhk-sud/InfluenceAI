@@ -174,7 +174,8 @@ export const authService = {
         description: `${formData.brandName || formData.companyName} (${formData.industry || 'Brand'})`,
         socials: { instagram: '', youtube: '', linkedin: '', x: '' },
         established: new Date().getFullYear().toString(),
-        userId
+        userId,
+        id: userId
       };
 
       localStorage.removeItem('influenceai_campaigns');
@@ -184,6 +185,7 @@ export const authService = {
 
       localStorage.setItem('influenceai_user', JSON.stringify(user));
       localStorage.setItem('influenceai_role', 'Company');
+      localStorage.setItem('influenceai_session_expires', String(Date.now() + 24 * 60 * 60 * 1000));
       return user;
     } catch (err) {
       if (err.response && err.response.data && err.response.data.message) {
@@ -265,7 +267,8 @@ export const authService = {
         avgViews: Number(formData.avgViews || 0),
         engagementRate: 0,
         priceRates: { starting: 0, dedicated: 0, integrated: 0, short: 0 },
-        userId
+        userId,
+        id: userId
       };
 
       localStorage.removeItem('influenceai_campaigns');
@@ -275,6 +278,7 @@ export const authService = {
 
       localStorage.setItem('influenceai_user', JSON.stringify(user));
       localStorage.setItem('influenceai_role', 'Influencer');
+      localStorage.setItem('influenceai_session_expires', String(Date.now() + 24 * 60 * 60 * 1000));
       return user;
     } catch (err) {
       if (err.response && err.response.data && err.response.data.message) {
@@ -289,8 +293,23 @@ export const authService = {
       const userStr = localStorage.getItem('influenceai_user');
       if (!userStr) return null;
       const parsed = JSON.parse(userStr);
+
+      // Support both userId and id interchangeably
+      if (!parsed.userId && parsed.id) parsed.userId = parsed.id;
+      if (!parsed.id && parsed.userId) parsed.id = parsed.userId;
+
+      // Check 24-hour session expiration
+      const sessionExpiresStr = localStorage.getItem('influenceai_session_expires');
+      if (sessionExpiresStr && Date.now() > Number(sessionExpiresStr)) {
+        localStorage.removeItem('influenceai_user');
+        localStorage.removeItem('influenceai_role');
+        localStorage.removeItem('influenceai_token');
+        localStorage.removeItem('influenceai_session_expires');
+        return null;
+      }
+
+      // Check legacy mock IDs
       if (
-        !parsed.userId ||
         parsed.userId === 'a0000000-0000-0000-0000-000000000001' ||
         parsed.userId === 'a0000000-0000-0000-0000-000000000002' ||
         String(parsed.userId).startsWith('google-')
@@ -325,6 +344,7 @@ export const authService = {
     localStorage.removeItem('influenceai_user');
     localStorage.removeItem('influenceai_role');
     localStorage.removeItem('influenceai_token');
+    localStorage.removeItem('influenceai_session_expires');
     localStorage.removeItem('influenceai_campaigns');
     localStorage.removeItem('influenceai_rec_history');
     localStorage.removeItem('influenceai_saved');
